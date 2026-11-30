@@ -1,6 +1,6 @@
 (() => {
   const $ = (selector) => document.querySelector(selector);
-  const state = { erpFile: null, inventoryFiles: [], result: null, busy: false, manualGroups: [], presaleUpdate: null };
+  const state = { erpFile: null, inventoryFiles: [], result: null, busy: false, presaleUpdate: null };
   const stores = [
     { value: 'DEMOA_US_US', label: 'DEMOA' },
     { value: 'DEMOC_US', label: 'DEMOC' },
@@ -132,7 +132,7 @@
           <span class="order-topline"><button class="order-number copy-order-number" type="button" data-copy-order="${esc(order.order_no)}" title="\u70b9\u51fb\u590d\u5236\u8ba2\u5355\u53f7">${esc(order.order_no)}</button><span class="order-store">${esc(storeLabel(order.seller))}</span>${order.is_presale ? '<span class="order-presale">\u9884\u552e</span>' : ''}</span>
           <span class="order-meta"><span class="order-ship-days">${shipDaysLabel(order.days_until_latest_ship ?? order.latest_ship_age_days)}</span><span>buyer_id <b>${esc(order.buyer_id || '?')}</b></span><span>${lines.length} 个商品明细</span><span class="detail-status ${manual ? 'manual' : 'pass'}">${statusLabel(order.status)}</span></span>
           <span class="reason-preview">${reasonPreview}</span>
-          <span class="order-footer"><span class="expand-hint"><span class="expand-hint-text">${manual ? '向上展开详情' : '展开查看证据'}</span><span class="expand-arrow" aria-hidden="true">⌄</span></span></span>
+          <span class="order-footer"><span class="expand-hint"><span class="expand-hint-text">向上展开详情</span><span class="expand-arrow" aria-hidden="true">⌄</span></span></span>
           <span class="summary-skus">${skuSummary || '<span class="summary-sku-label">无商品明细</span>'}</span>
         </span>
       </summary>
@@ -145,13 +145,13 @@
       </div>
     </details>`;
   };
-  const groupManualOrders = (orders) => {
+  const groupOrders = (orders) => {
     const entries = [];
     const byWarehouse = new Map();
     for (const order of orders) {
       const lines = order.lines || [];
       const skus = new Set(lines.map((line) => String(line.warehouse_sku || '').trim()));
-      // Keep multi-product orders and unknown SKUs intact. Every order is
+      // Keep orders with mixed or missing warehouse SKUs intact. Every order is
       // displayed exactly once, and a shared SKU never joins unrelated items.
       if (!lines.length || skus.size !== 1 || skus.has('')) {
         entries.push({ orders: [order] });
@@ -168,7 +168,7 @@
     }
     return entries;
   };
-  const groupCard = (group, index) => {
+  const groupCard = (group, index, status) => {
     const { warehouse, orders } = group;
     const quantities = orders.flatMap((order) => order.lines || []).map((line) => line.qty);
     const quantity = quantities.every((qty) => qty !== null && qty !== undefined && qty !== '' && Number.isFinite(Number(qty)))
@@ -180,25 +180,29 @@
     }
     const reasonCounts = [...reasons];
     const reasonTitle = reasonCounts.map(([reason, count]) => `${reason}（${count} 单）`).join('；');
+    const passed = status === 'pass';
+    const groupStatus = passed
+      ? '<span class="group-reason group-reason-pass">规则全部通过</span>'
+      : `<span class="group-reasons" title="${esc(reasonTitle)}">${reasonCounts.slice(0, 2).map(([reason, count]) => `<span class="group-reason">${esc(reason)}<small>${count} 单</small></span>`).join('')}${reasonCounts.length > 2 ? `<span class="group-more-reasons">另 ${reasonCounts.length - 2} 项原因，展开查看</span>` : ''}</span>`;
     return `<details class="sku-group" data-group-index="${index}">
       <summary class="sku-group-summary">
         <span class="group-main">
           <span class="group-identity"><span class="group-label">云仓 SKU</span><button class="group-sku" type="button" data-copy-sku="${esc(warehouse)}" title="点击复制云仓 SKU">${esc(warehouse)}</button><span class="group-order-count">${orders.length} 单</span></span>
           <span class="group-metrics"><span>购买合计 <strong class="group-quantity">${quantity} 件</strong></span><span>${stores.size} 个店铺</span><span>相同云仓 SKU，集中处理</span></span>
-          <span class="group-reasons" title="${esc(reasonTitle)}">${reasonCounts.slice(0, 2).map(([reason, count]) => `<span class="group-reason">${esc(reason)}<small>${count} 单</small></span>`).join('')}${reasonCounts.length > 2 ? `<span class="group-more-reasons">另 ${reasonCounts.length - 2} 项原因，展开查看</span>` : ''}</span>
+          ${groupStatus}
         </span>
         <span class="group-actions"><button class="group-copy" type="button" data-copy-group="${index}">复制本组订单号</button><span class="group-expand-hint"><span class="group-expand-label">向上展开 ${orders.length} 笔订单</span><span class="group-arrow" aria-hidden="true">⌃</span></span></span>
       </summary>
-      <div class="group-members"><p class="group-members-label">本组 ${orders.length} 笔订单 · 点击每笔订单查看完整原因和库存</p><div class="order-list">${orders.map(card).join('')}</div></div>
+      <div class="group-members"><p class="group-members-label">本组 ${orders.length} 笔订单 · 点击每笔订单${passed ? '查看放行依据和库存' : '查看完整原因和库存'}</p><div class="order-list">${orders.map(card).join('')}</div></div>
     </details>`;
   };
-  const attachOrderInteractions = (container) => {
+  const attachOrderInteractions = (container, groups) => {
     container.onclick = (event) => {
       const groupCopy = event.target.closest('[data-copy-group]');
       if (groupCopy) {
         event.preventDefault();
         event.stopPropagation();
-        const orders = state.manualGroups[Number(groupCopy.dataset.copyGroup)]?.orders || [];
+        const orders = groups[Number(groupCopy.dataset.copyGroup)]?.orders || [];
         const numbers = [...new Set(orders.map((order) => order.order_no).filter(Boolean))];
         if (numbers.length) copyText(numbers.join(' '), `已复制本组 ${numbers.length} 个订单号`);
         return;
@@ -215,29 +219,24 @@
       event.preventDefault();
       const grouped = summary.classList.contains('sku-group-summary');
       const current = summary.parentElement;
-      const manual = grouped || current.classList.contains('manual-card');
       const anchorTop = summary.getBoundingClientRect().top;
       const expanded = !current.open;
       const setExpanded = (item, open) => {
         item.open = open;
         if (item.classList.contains('sku-group')) {
-          const size = state.manualGroups[Number(item.dataset.groupIndex)].orders.length;
+          const size = groups[Number(item.dataset.groupIndex)].orders.length;
           item.querySelector('.group-expand-label').textContent = open ? '收起本组订单' : `向上展开 ${size} 笔订单`;
           return;
         }
-        item.querySelector('.expand-hint-text').textContent = open
-          ? '收起详情'
-          : (item.classList.contains('manual-card') ? '向上展开详情' : '展开查看证据');
+        item.querySelector('.expand-hint-text').textContent = open ? '收起详情' : '向上展开详情';
       };
       const scope = current.closest('.group-members') || container;
       const selector = grouped ? '.sku-group[open], :scope > .order-card[open]' : '.order-card[open]';
       scope.querySelectorAll(selector).forEach((other) => { if (other !== current) setExpanded(other, false); });
       setExpanded(current, expanded);
-      if (manual) {
-        // Keep the summary and next order in place as evidence opens above it.
-        const offset = summary.getBoundingClientRect().top - anchorTop;
-        window.scrollBy({ top: offset, behavior: 'instant' });
-      }
+      // Keep the summary and next order in place as evidence opens above it.
+      const offset = summary.getBoundingClientRect().top - anchorTop;
+      window.scrollBy({ top: offset, behavior: 'instant' });
     };
     container.onkeydown = (event) => {
       const copySku = event.target.closest('[data-copy-sku]');
@@ -249,6 +248,14 @@
     };
   };
 
+  const renderOrderList = (container, orders, status) => {
+    const groups = groupOrders(orders);
+    container.innerHTML = groups.map((group, index) =>
+      group.orders.length > 1 ? groupCard(group, index, status) : card(group.orders[0])
+    ).join('');
+    attachOrderInteractions(container, groups);
+  };
+
   const updateResultActions = () => {
     const result = state.result;
     const updating = Boolean(result && state.presaleUpdate === result);
@@ -257,6 +264,7 @@
     $('#apply-presale').disabled = updating;
     $('#apply-presale').textContent = updating ? '正在更新…' : '应用到本批次';
     $('#copy-button').disabled = updating || !(result?.summary?.manual_orders > 0);
+    $('#copy-pass-button').disabled = updating || !(result?.summary?.pass_orders > 0);
     const canExport = !updating && Boolean(result?.run_id);
     $('#export-button').classList.toggle('is-disabled', !canExport);
     $('#export-button').setAttribute('aria-disabled', String(!canExport));
@@ -290,12 +298,10 @@
     const pass = visible.filter((order) => order.status === 'pass');
     $('#manual-section-count').textContent = manual.length;
     $('#pass-section-count').textContent = pass.length;
-    state.manualGroups = groupManualOrders(manual);
-    $('#manual-list').innerHTML = state.manualGroups.map((group, index) => group.orders.length > 1 ? groupCard(group, index) : card(group.orders[0])).join('');
+    renderOrderList($('#manual-list'), manual, 'manual');
+    renderOrderList($('#pass-orders'), pass, 'pass');
     $('#manual-empty').hidden = manual.length > 0;
-    $('#pass-orders').innerHTML = pass.map(card).join('');
-    attachOrderInteractions($('#manual-list'));
-    attachOrderInteractions($('#pass-orders'));
+    $('#pass-empty').hidden = pass.length > 0;
     updateResultActions();
   };
   const applyPresale = async (event) => {
@@ -399,11 +405,13 @@
       return false;
     }
   };
-  const copyOrders = async () => {
-    if (!state.result) return;
-    const numbers = (state.result.orders || []).filter((order) => order.status === 'manual').map((order) => order.order_no);
+  const copyOrders = async (status) => {
+    const result = state.result;
+    if (!result || state.presaleUpdate === result) return;
+    const numbers = (result.orders || []).filter((order) => order.status === status).map((order) => order.order_no);
+    if (!numbers.length) return;
     let text = numbers.join(' ');
-    if (state.result.run_id) {
+    if (result.run_id) {
       try {
         const response = await fetch('/api/copy-orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order_numbers: numbers }) });
         text = (await response.json()).text || text;
@@ -411,18 +419,19 @@
         // Keep the client-side order list as a fallback if the helper endpoint is unavailable.
       }
     }
-    await copyText(text, '\u5df2\u590d\u5236\u4eba\u5de5\u8ba2\u5355\u53f7');
+    if (state.result === result) {
+      await copyText(text, status === 'manual' ? '已复制人工订单号' : '已复制可放行订单号');
+    }
   };
-  const setManualExpanded = (expanded) => {
-    $('#manual-toggle').setAttribute('aria-expanded', String(expanded));
-    $('#manual-content').hidden = !expanded;
-    $('.manual-toggle-label').textContent = expanded ? '\u6536\u8d77\u5217\u8868' : '\u5c55\u5f00\u5217\u8868';
+  const setListExpanded = (toggle, expanded) => {
+    toggle.setAttribute('aria-expanded', String(expanded));
+    document.getElementById(toggle.getAttribute('aria-controls')).hidden = !expanded;
+    toggle.querySelector('.list-toggle-label').textContent = expanded ? '收起列表' : '展开列表';
   };
   const reset = () => {
     state.erpFile = null;
     state.inventoryFiles = [];
     state.result = null;
-    state.manualGroups = [];
     $('#erp-file').value = '';
     $('#inventory-file').value = '';
     renderFiles();
@@ -432,14 +441,14 @@
     $('#manual-list').innerHTML = '';
     $('#pass-orders').innerHTML = '';
     $('#manual-empty').hidden = false;
-    setManualExpanded(true);
+    $('#pass-empty').hidden = true;
+    setListExpanded($('#manual-toggle'), true);
     updateResultActions();
     $('#search-input').value = '';
     $('#store-filter').innerHTML = '<option value="">全部店铺</option>';
     $('#reason-filter').innerHTML = '<option value="">全部原因</option>';
     $('#presale-filter').value = '';
-    $('#pass-orders').hidden = true;
-    $('#pass-toggle').setAttribute('aria-expanded', 'false');
+    setListExpanded($('#pass-toggle'), false);
     toast('已清空，可开始新一轮审单');
   };
   const dropzone = (label, input, handler) => {
@@ -462,17 +471,13 @@
   });
   $('#audit-button').addEventListener('click', auditFiles);
   $('#demo-button').addEventListener('click', demo);
-  $('#copy-button').addEventListener('click', copyOrders);
+  $('#copy-button').addEventListener('click', () => copyOrders('manual'));
+  $('#copy-pass-button').addEventListener('click', () => copyOrders('pass'));
   $('#presale-rule').addEventListener('submit', applyPresale);
   $('#reset-button').addEventListener('click', reset);
-  $('#manual-toggle').addEventListener('click', () => {
-    setManualExpanded($('#manual-toggle').getAttribute('aria-expanded') !== 'true');
-  });
-  $('#pass-toggle').addEventListener('click', () => {
-    const open = $('#pass-toggle').getAttribute('aria-expanded') === 'true';
-    $('#pass-toggle').setAttribute('aria-expanded', String(!open));
-    $('#pass-orders').hidden = open;
-  });
+  document.querySelectorAll('.list-toggle').forEach((toggle) =>
+    toggle.addEventListener('click', () => setListExpanded(toggle, toggle.getAttribute('aria-expanded') !== 'true'))
+  );
   ['#search-input', '#store-filter', '#reason-filter', '#presale-filter'].forEach((id) => $(id).addEventListener('input', renderResults));
   renderFiles();
 })();

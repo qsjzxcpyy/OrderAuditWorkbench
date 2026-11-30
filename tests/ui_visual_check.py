@@ -3,7 +3,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-ARTIFACTS = ROOT / "tests" / "artifacts"
+ARTIFACTS = Path(os.environ.get("AUDIT_TEST_ARTIFACTS", ROOT / "tests" / "artifacts"))
 ARTIFACTS.mkdir(exist_ok=True)
 
 with sync_playwright() as p:
@@ -92,7 +92,8 @@ with sync_playwright() as p:
     page.locator("#pass-toggle").click()
     pass_order = page.locator("#pass-orders .order-card").first
     pass_order.locator("summary").click()
-    assert pass_order.locator(".order-detail").bounding_box()["y"] >= pass_order.locator("summary").bounding_box()["y"]
+    pass_detail = pass_order.locator(".order-detail").bounding_box()
+    assert pass_detail["y"] + pass_detail["height"] <= pass_order.locator("summary").bounding_box()["y"] + 1
 
     mobile = browser.new_page(viewport={"width": 390, "height": 844}, device_scale_factor=1)
     mobile.goto(os.environ.get("AUDIT_TEST_URL", "http://127.0.0.1:8793"), wait_until="networkidle")

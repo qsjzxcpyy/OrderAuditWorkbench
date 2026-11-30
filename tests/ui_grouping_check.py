@@ -37,6 +37,9 @@ def run():
         ['112-DEMO-102', store_b, 'buyer-102', later, 'PLAT-2', 'WH-SHARED', 1],
         ['112-DEMO-103', store_a, 'buyer-103', soon, 'PLAT-3', 'WH-SHARED', 1, 'PLAT-3', 'WH-SHARED', 1],
         ['112-DEMO-104', store_a, 'buyer-104', soon, 'PLAT-PASS', 'WH-SHARED', 1],
+        ['112-DEMO-105', store_a, 'buyer-105', soon, 'PLAT-PASS', 'WH-SHARED', 1],
+        ['112-DEMO-106', store_b, 'buyer-106', soon, 'PLAT-PASS', 'WH-SHARED', 1],
+        ['112-DEMO-107', store_a, 'buyer-107', soon, 'PLAT-PASS', 'WH-SHARED', 1, 'PLAT-PASS-OTHER', 'WH-PASS-OTHER', 1],
         ['112-DEMO-201', store_a, 'buyer-201', soon, 'PLAT-SOLO', 'WH-SOLO', 1],
         ['112-DEMO-301', store_a, 'buyer-301', soon, 'PLAT-1', 'WH-SHARED', 1, 'PLAT-OTHER', 'WH-OTHER', 1],
         ['112-DEMO-302', store_a, 'buyer-302', soon, 'PLAT-OTHER', 'WH-OTHER', 1, 'PLAT-1', 'WH-SHARED', 1],
@@ -51,13 +54,15 @@ def run():
         ['PLAT-1', 'WH-SHARED', 0, 100, 10, 20],
         ['PLAT-3', 'WH-SHARED', 0, 100, 10, 20],
         ['PLAT-PASS', 'WH-SHARED', 100, 100, 10, 10],
+        ['PLAT-PASS-OTHER', 'WH-PASS-OTHER', 100, 100, 10, 10],
         ['PLAT-SOLO', 'WH-SOLO', 0, 4, 10, 10],
         ['PLAT-OTHER', 'WH-OTHER', 0, 100, 10, 20],
         ['PLAT-CASE', 'wh-shared', 0, 100, 10, 20],
         ['PLAT-SPECIAL-1', special_sku, 0, 100, 10, 20],
         ['PLAT-SPECIAL-2', special_sku, 0, 100, 10, 20],
     ]
-    inventory_b = [inventory_header, ['PLAT-2', 'WH-SHARED', 0, 100, 10, 20]]
+    inventory_b = [inventory_header, ['PLAT-2', 'WH-SHARED', 0, 100, 10, 20],
+                   ['PLAT-PASS', 'WH-SHARED', 100, 100, 10, 10]]
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, channel='chrome')
         context = browser.new_context(permissions=['clipboard-read', 'clipboard-write'], viewport={'width': 1440, 'height': 1000})
@@ -72,7 +77,45 @@ def run():
         ])
         page.locator('#audit-button').click()
         expect(page.locator('#kpi-manual')).to_have_text('11')
-        expect(page.locator('#kpi-pass')).to_have_text('1')
+        expect(page.locator('#kpi-pass')).to_have_text('4')
+        expect(page.locator('#pass-orders')).to_be_hidden()
+        page.locator('#pass-toggle').click()
+        pass_group = page.locator('#pass-orders > .sku-group')
+        expect(pass_group.locator('.group-sku')).to_have_text('WH-SHARED')
+        expect(pass_group.locator('.group-order-count')).to_have_text('3 单')
+        expect(pass_group.locator('.group-quantity')).to_have_text('3 件')
+        expect(page.locator('#pass-orders > .order-card .order-number')).to_have_text('112-DEMO-107')
+        pass_group.locator('[data-copy-group]').click()
+        expect(page.locator('#toast')).to_contain_text('3 个订单号')
+        assert page.evaluate('navigator.clipboard.readText()') == '112-DEMO-104 112-DEMO-105 112-DEMO-106'
+        expect(pass_group.locator('.group-members')).to_be_hidden()
+        pass_summary = pass_group.locator('.sku-group-summary')
+        pass_summary.press('Enter')
+        members = pass_group.locator('.group-members')
+        expect(members).to_be_visible()
+        assert members.bounding_box()['y'] + members.bounding_box()['height'] <= pass_summary.bounding_box()['y'] + 1
+        pass_order = members.locator('.order-card').first
+        pass_order.locator('.order-number').click()
+        assert page.evaluate('navigator.clipboard.readText()') == '112-DEMO-104'
+        expect(pass_order.locator('.order-detail')).to_be_hidden()
+        pass_order.locator('.order-summary').click()
+        detail = pass_order.locator('.order-detail')
+        expect(detail).to_be_visible()
+        assert detail.bounding_box()['y'] + detail.bounding_box()['height'] <= pass_order.locator('.order-summary').bounding_box()['y'] + 1
+        expect(detail.locator('.reason-list')).to_contain_text('规则全部通过')
+        page.locator('#pass-toggle').click()
+        expect(page.locator('#pass-orders')).to_be_hidden()
+        page.locator('#pass-toggle').click()
+        expect(detail).to_be_visible()
+        page.locator('#store-filter').select_option(store_a)
+        expect(pass_group.locator('.group-order-count')).to_have_text('2 单')
+        pass_group.locator('[data-copy-group]').press('Enter')
+        assert page.evaluate('navigator.clipboard.readText()') == '112-DEMO-104 112-DEMO-105'
+        page.locator('#copy-pass-button').click()
+        expect(page.locator('#toast')).to_have_text('已复制可放行订单号')
+        assert page.evaluate('navigator.clipboard.readText()') == '112-DEMO-104 112-DEMO-105 112-DEMO-106 112-DEMO-107'
+        page.locator('#store-filter').select_option('')
+        page.locator('#pass-toggle').click()
         groups = page.locator('#manual-list > .sku-group')
         expect(groups).to_have_count(2)
         group = groups.first
@@ -159,9 +202,10 @@ def run():
         group = page.locator('#manual-list > .sku-group').first
         group.locator('.sku-group-summary').click()
         group.locator('.order-card').first.locator('summary').click()
-        artifacts = ROOT / 'tests' / 'artifacts'
+        artifacts = Path(os.environ.get('AUDIT_TEST_ARTIFACTS', ROOT / 'tests' / 'artifacts'))
         artifacts.mkdir(exist_ok=True)
-        page.locator('.review-panel').screenshot(path=str(artifacts / 'audit-sku-groups-desktop.png'))
+        manual_panel = page.locator('.review-panel').filter(has=page.locator('#manual-list'))
+        manual_panel.screenshot(path=str(artifacts / 'audit-sku-groups-desktop.png'))
         for width in [768, 390]:
             page.set_viewport_size({'width': width, 'height': 1000})
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), page.evaluate(
@@ -169,9 +213,13 @@ def run():
             )
             group.locator('[data-copy-group]').click()
             assert page.evaluate('navigator.clipboard.readText()') == '112-DEMO-101 112-DEMO-102 112-DEMO-103'
-        page.locator('.review-panel').screenshot(path=str(artifacts / 'audit-sku-groups-mobile.png'))
+        manual_panel.screenshot(path=str(artifacts / 'audit-sku-groups-mobile.png'))
         page.locator('#pass-toggle').click()
         expect(page.locator('#pass-orders > .order-card')).to_have_count(1)
+        expect(page.locator('#pass-orders > .sku-group')).to_have_count(1)
+        page.locator('#pass-orders > .sku-group .sku-group-summary').click()
+        expect(page.locator('#pass-orders .group-members')).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.locator('#copy-button').click()
         expect(page.locator('#toast')).to_have_text('已复制人工订单号')
         all_copied = page.evaluate('navigator.clipboard.readText()').split(' ')
@@ -180,6 +228,9 @@ def run():
         page.locator('#reset-button').click()
         expect(page.locator('#manual-list .sku-group')).to_have_count(0)
         expect(page.locator('#manual-list .order-card')).to_have_count(0)
+        expect(page.locator('#pass-orders .sku-group')).to_have_count(0)
+        expect(page.locator('#pass-orders')).to_be_hidden()
+        expect(page.locator('#copy-pass-button')).to_be_disabled()
         assert not errors, errors
         browser.close()
     print('SKU grouping, filtered copy, nested details, escaping and responsive checks passed')
