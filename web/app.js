@@ -72,15 +72,15 @@
     ...(order.reasons || []),
     ...(order.lines || []).flatMap((line) => [line.platform_sku, line.warehouse_sku]),
   ].join(' ').toLowerCase();
-  const matches = (order) => {
-    const search = $('#search-input').value.trim().toLowerCase();
-    const store = $('#store-filter').value;
-    const reason = $('#reason-filter').value;
-    const presale = $('#presale-filter').value;
-    return (!search || normalized(order).includes(search))
-      && (!store || order.seller === store)
+  const matchesAuditFilters = ({ search, reason, presale }) => (order) =>
+    (!search || normalized(order).includes(search))
       && (!reason || (order.reasons || []).includes(reason))
       && (!presale || (presale === 'presale' ? order.is_presale === true : order.is_presale !== true));
+  const orderStore = (order) => order.seller ?? '';
+  const shipDays = (order) => order.days_until_latest_ship ?? order.latest_ship_age_days;
+  const shipDaysKey = (days) => {
+    if (!Number.isInteger(days)) return 'unknown';
+    return days < 0 ? 'overdue' : String(days);
   };
   const evidencePill = (label, value) => `<span class="evidence-pill"><small>${label}</small><strong>${value}</strong></span>`;
   const reasonList = (order, manual) => {
@@ -130,7 +130,7 @@
         <span class="status-rail" aria-hidden="true"></span>
         <span class="order-summary-main">
           <span class="order-topline"><button class="order-number copy-order-number" type="button" data-copy-order="${esc(order.order_no)}" title="\u70b9\u51fb\u590d\u5236\u8ba2\u5355\u53f7">${esc(order.order_no)}</button><span class="order-store">${esc(storeLabel(order.seller))}</span>${order.is_presale ? '<span class="order-presale">\u9884\u552e</span>' : ''}</span>
-          <span class="order-meta"><span class="order-ship-days">${shipDaysLabel(order.days_until_latest_ship ?? order.latest_ship_age_days)}</span><span>buyer_id <b>${esc(order.buyer_id || '?')}</b></span><span>${lines.length} 个商品明细</span><span class="detail-status ${manual ? 'manual' : 'pass'}">${statusLabel(order.status)}</span></span>
+          <span class="order-meta"><span class="order-ship-days">${shipDaysLabel(shipDays(order))}</span><span>buyer_id <b>${esc(order.buyer_id || '?')}</b></span><span>${lines.length} 个商品明细</span><span class="detail-status ${manual ? 'manual' : 'pass'}">${statusLabel(order.status)}</span></span>
           <span class="reason-preview">${reasonPreview}</span>
           <span class="order-footer"><span class="expand-hint"><span class="expand-hint-text">向上展开详情</span><span class="expand-arrow" aria-hidden="true">⌄</span></span></span>
           <span class="summary-skus">${skuSummary || '<span class="summary-sku-label">无商品明细</span>'}</span>
@@ -168,7 +168,7 @@
     }
     return entries;
   };
-  const groupCard = (group, index, status) => {
+  const groupCard = (group, index) => {
     const { warehouse, orders } = group;
     const quantities = orders.flatMap((order) => order.lines || []).map((line) => line.qty);
     const quantity = quantities.every((qty) => qty !== null && qty !== undefined && qty !== '' && Number.isFinite(Number(qty)))
@@ -180,7 +180,7 @@
     }
     const reasonCounts = [...reasons];
     const reasonTitle = reasonCounts.map(([reason, count]) => `${reason}（${count} 单）`).join('；');
-    const passed = status === 'pass';
+    const passed = orders.every((order) => order.status === 'pass');
     const groupStatus = passed
       ? '<span class="group-reason group-reason-pass">规则全部通过</span>'
       : `<span class="group-reasons" title="${esc(reasonTitle)}">${reasonCounts.slice(0, 2).map(([reason, count]) => `<span class="group-reason">${esc(reason)}<small>${count} 单</small></span>`).join('')}${reasonCounts.length > 2 ? `<span class="group-more-reasons">另 ${reasonCounts.length - 2} 项原因，展开查看</span>` : ''}</span>`;
@@ -193,7 +193,7 @@
         </span>
         <span class="group-actions"><button class="group-copy" type="button" data-copy-group="${index}">复制本组订单号</button><span class="group-expand-hint"><span class="group-expand-label">向上展开 ${orders.length} 笔订单</span><span class="group-arrow" aria-hidden="true">⌃</span></span></span>
       </summary>
-      <div class="group-members"><p class="group-members-label">本组 ${orders.length} 笔订单 · 点击每笔订单${passed ? '查看放行依据和库存' : '查看完整原因和库存'}</p><div class="order-list">${orders.map(card).join('')}</div></div>
+      <div class="group-members"><p class="group-members-label">本组 ${orders.length} 笔订单 · 展开订单查看审核详情</p><div class="order-list">${orders.map(card).join('')}</div></div>
     </details>`;
   };
   const attachOrderInteractions = (container, groups) => {
@@ -248,12 +248,71 @@
     };
   };
 
-  const renderOrderList = (container, orders, status) => {
+  const renderOrderList = (container, orders) => {
     const groups = groupOrders(orders);
     container.innerHTML = groups.map((group, index) =>
-      group.orders.length > 1 ? groupCard(group, index, status) : card(group.orders[0])
+      group.orders.length > 1 ? groupCard(group, index) : card(group.orders[0])
     ).join('');
     attachOrderInteractions(container, groups);
+  };
+
+  const showStoreView = (show) => {
+    $('#store-results').hidden = !show;
+    $('#manual-results').hidden = show;
+    $('#pass-list').hidden = show;
+    $('#copy-button').hidden = show;
+    document.querySelectorAll('[data-audit-filter]').forEach((field) => { field.hidden = show; });
+  };
+
+  const copyStoreOrders = (orders) => {
+    const numbers = [...new Set(orders.map((order) => order.order_no).filter(Boolean))];
+    if (numbers.length) copyText(numbers.join(' '), `已复制本店 ${numbers.length} 个订单号`);
+  };
+
+  const renderStoreResults = (orders) => {
+    const byStore = new Map();
+    for (const order of orders) {
+      const seller = orderStore(order);
+      if (!byStore.has(seller)) byStore.set(seller, []);
+      byStore.get(seller).push(order);
+    }
+    const groups = [...byStore];
+    const container = $('#store-groups');
+    container.innerHTML = groups.map(([seller, storeOrders]) => `
+      <section class="store-group">
+        <div class="list-toolbar">
+          <div><strong>${esc(storeLabel(seller))}</strong><span class="section-count">${storeOrders.length} 单</span></div>
+          <button class="button button-secondary list-copy store-copy" type="button">复制本店筛选订单号</button>
+        </div>
+        <div class="order-list"></div>
+      </section>`).join('');
+    [...container.children].forEach((section, index) => {
+      const [, storeOrders] = groups[index];
+      renderOrderList(section.querySelector('.order-list'), storeOrders);
+      section.querySelector('.store-copy').addEventListener('click', () => copyStoreOrders(storeOrders));
+    });
+    $('#store-empty').hidden = groups.length > 0;
+  };
+
+  const updateShopFilters = (orders) => {
+    const storeFilter = $('#store-filter');
+    const hadStore = storeFilter.selectedIndex > 0;
+    const selectedStore = storeFilter.value;
+    const resultStores = [...new Set(orders.map(orderStore))].sort();
+    storeFilter.innerHTML = '<option value="">全部店铺</option>' + resultStores
+      .map((store) => `<option value="${esc(store)}">${esc(storeLabel(store))}</option>`).join('');
+    storeFilter.selectedIndex = hadStore ? resultStores.indexOf(selectedStore) + 1 : 0;
+
+    const daysFilter = $('#ship-days-filter');
+    const selectedDays = daysFilter.value;
+    const available = new Set(orders.map((order) => shipDaysKey(shipDays(order))));
+    const dayOptions = [...available].filter((key) => key !== 'overdue' && key !== 'unknown')
+      .sort((a, b) => Number(a) - Number(b))
+      .map((key) => `<option value="${key}">${key === '0' ? '今天到期' : `还有 ${num(key)} 天`}</option>`);
+    if (available.has('overdue')) dayOptions.unshift('<option value="overdue">已逾期</option>');
+    if (available.has('unknown')) dayOptions.push('<option value="unknown">日期未知</option>');
+    daysFilter.innerHTML = '<option value="">不限天数</option>' + dayOptions.join('');
+    daysFilter.value = available.has(selectedDays) ? selectedDays : '';
   };
 
   const updateResultActions = () => {
@@ -272,37 +331,60 @@
     else $('#export-button').removeAttribute('href');
   };
 
+  const updateStoreCopy = (orders = []) => {
+    const button = $('#copy-filtered-store');
+    button.disabled = $('#store-filter').selectedIndex <= 0 || !orders.some((order) => order.order_no);
+    button.onclick = button.disabled ? null : () => copyStoreOrders(orders);
+  };
+
   const renderResults = () => {
     const result = state.result;
-    if (!result) return;
+    const byStore = $('#result-view').value === 'store';
+    showStoreView(byStore);
+    if (!result) {
+      updateStoreCopy();
+      $('#store-empty').hidden = false;
+      return;
+    }
     const summary = result.summary || {};
     const orders = result.orders || [];
-    const selectedStore = $('#store-filter').value;
     const selectedReason = $('#reason-filter').value;
-    const selectedPresale = $('#presale-filter').value;
     $('#kpi-total').textContent = summary.total_orders || 0;
     $('#kpi-manual').textContent = summary.manual_orders || 0;
     $('#kpi-pass').textContent = summary.pass_orders || 0;
     $('#kpi-sku').textContent = Object.keys(result.sku_groups || {}).length;
     $('#rail-manual-count').textContent = `${summary.manual_orders || 0} 个订单待处理`;
     $('#rail-pass-count').textContent = `${summary.pass_orders || 0} 个订单可放行`;
-    const resultStores = [...new Set(orders.map((order) => order.seller).filter(Boolean))];
-    $('#store-filter').innerHTML = '<option value="">全部店铺</option>' + resultStores.map((store) => `<option value="${esc(store)}">${esc(storeLabel(store))}</option>`).join('');
+    updateShopFilters(orders);
+    const storeFilter = $('#store-filter');
+    const selectedDays = $('#ship-days-filter').value;
+    const matched = orders.filter((order) =>
+      (storeFilter.selectedIndex === 0 || orderStore(order) === storeFilter.value)
+      && (!selectedDays || shipDaysKey(shipDays(order)) === selectedDays)
+    );
+    updateStoreCopy(matched);
+    updateResultActions();
+    if (byStore) {
+      renderStoreResults(matched);
+      return;
+    }
+
     const reasons = [...new Set(orders.flatMap((order) => order.reasons || []))].sort();
     $('#reason-filter').innerHTML = '<option value="">全部原因</option>' + reasons.map((reason) => `<option value="${esc(reason)}">${esc(reason)}</option>`).join('');
-    $('#store-filter').value = resultStores.includes(selectedStore) ? selectedStore : '';
     $('#reason-filter').value = reasons.includes(selectedReason) ? selectedReason : '';
-    $('#presale-filter').value = selectedPresale;
-    const visible = orders.filter(matches);
+    const visible = matched.filter(matchesAuditFilters({
+      search: $('#search-input').value.trim().toLowerCase(),
+      reason: $('#reason-filter').value,
+      presale: $('#presale-filter').value,
+    }));
     const manual = visible.filter((order) => order.status === 'manual');
     const pass = visible.filter((order) => order.status === 'pass');
     $('#manual-section-count').textContent = manual.length;
     $('#pass-section-count').textContent = pass.length;
-    renderOrderList($('#manual-list'), manual, 'manual');
-    renderOrderList($('#pass-orders'), pass, 'pass');
+    renderOrderList($('#manual-list'), manual);
+    renderOrderList($('#pass-orders'), pass);
     $('#manual-empty').hidden = manual.length > 0;
     $('#pass-empty').hidden = pass.length > 0;
-    updateResultActions();
   };
   const applyPresale = async (event) => {
     event.preventDefault();
@@ -358,6 +440,7 @@
       state.result = payload;
       $('#presale-days').value = payload.presale_days;
       $('#presale-filter').value = '';
+      $('#ship-days-filter').value = '';
       renderResults();
       toast(`审单完成：${payload.summary.manual_orders} 个订单需要人工处理`);
       $('#results').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -445,7 +528,13 @@
     setListExpanded($('#manual-toggle'), true);
     updateResultActions();
     $('#search-input').value = '';
+    $('#result-view').value = 'audit';
+    showStoreView(false);
+    $('#store-groups').replaceChildren();
+    $('#store-empty').hidden = true;
     $('#store-filter').innerHTML = '<option value="">全部店铺</option>';
+    $('#ship-days-filter').innerHTML = '<option value="">不限天数</option>';
+    updateStoreCopy();
     $('#reason-filter').innerHTML = '<option value="">全部原因</option>';
     $('#presale-filter').value = '';
     setListExpanded($('#pass-toggle'), false);
@@ -478,6 +567,6 @@
   document.querySelectorAll('.list-toggle').forEach((toggle) =>
     toggle.addEventListener('click', () => setListExpanded(toggle, toggle.getAttribute('aria-expanded') !== 'true'))
   );
-  ['#search-input', '#store-filter', '#reason-filter', '#presale-filter'].forEach((id) => $(id).addEventListener('input', renderResults));
+  document.querySelector('.filter-bar').addEventListener('input', renderResults);
   renderFiles();
 })();
