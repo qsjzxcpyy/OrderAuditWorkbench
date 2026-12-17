@@ -47,8 +47,16 @@ def verify(url):
         expect(page.locator('#kpi-total')).to_have_text('7')
         store_filter = page.locator('#store-filter')
         days_filter = page.locator('#ship-days-filter')
-        copy_filtered = page.locator('.filter-bar').get_by_role('button', name='复制本店筛选订单号')
-        expect(copy_filtered).to_be_disabled()
+        copy_filtered = page.locator('#copy-filtered-store')
+        expect(copy_filtered).to_have_text('复制筛选订单号')
+        expect(copy_filtered).to_be_enabled()
+        copy_filtered.click()
+        assert page.evaluate('navigator.clipboard.readText()') == 'A-PASS A-MANUAL A-LATER B-PASS B-TODAY B-LATE NO-STORE'
+        days_filter.select_option('0')
+        expect(copy_filtered).to_be_enabled()
+        copy_filtered.click()
+        assert page.evaluate('navigator.clipboard.readText()') == 'B-TODAY'
+        days_filter.select_option('')
         page.locator('#search-input').fill('B-PASS')
         store_filter.select_option(store_a)
         expect(page.locator('#result-view')).to_have_value('audit')

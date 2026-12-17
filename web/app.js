@@ -264,9 +264,12 @@
     document.querySelectorAll('[data-audit-filter]').forEach((field) => { field.hidden = show; });
   };
 
-  const copyStoreOrders = (orders) => {
+  const copyStoreOrders = (orders, storeScoped = true) => {
     const numbers = [...new Set(orders.map((order) => order.order_no).filter(Boolean))];
-    if (numbers.length) copyText(numbers.join(' '), `已复制本店 ${numbers.length} 个订单号`);
+    if (numbers.length) {
+      const scope = storeScoped ? '本店' : '筛选的';
+      copyText(numbers.join(' '), `已复制${scope} ${numbers.length} 个订单号`);
+    }
   };
 
   const renderStoreResults = (orders) => {
@@ -333,8 +336,10 @@
 
   const updateStoreCopy = (orders = []) => {
     const button = $('#copy-filtered-store');
-    button.disabled = $('#store-filter').selectedIndex <= 0 || !orders.some((order) => order.order_no);
-    button.onclick = button.disabled ? null : () => copyStoreOrders(orders);
+    const storeSelected = $('#store-filter').selectedIndex > 0;
+    button.textContent = storeSelected ? '复制本店筛选订单号' : '复制筛选订单号';
+    button.disabled = !orders.some((order) => order.order_no);
+    button.onclick = button.disabled ? null : () => copyStoreOrders(orders, storeSelected);
   };
 
   const renderResults = () => {
