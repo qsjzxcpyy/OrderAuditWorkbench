@@ -97,7 +97,7 @@ Expected: FAIL because the HTTP server and endpoints are not implemented.
 
 - [ ] **Step 3: Implement the API**
 
-Use a bounded in-memory run store for the local app. Enforce `.xlsx` uploads and a 120 MB per-file limit. Return structured JSON with summary, store mapping, results, and per-file warnings. Keep the upload process local; do not send files to external services.
+Use a bounded in-memory run store for the local app. Enforce `.xlsx` uploads and a 2 GB request-wide limit while allowing individual workbooks to exceed the previous 120 MB limit. Return structured JSON with summary, store mapping, results, and per-file warnings. Keep the upload process local; do not send files to external services.
 
 - [ ] **Step 4: Build the frontend shell and interactions**
 

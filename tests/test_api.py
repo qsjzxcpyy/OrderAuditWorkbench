@@ -249,3 +249,27 @@ def test_invalid_content_length_is_rejected_before_read(length):
     handler = SimpleNamespace(path="/api/audit", headers={"Content-Length": length},
                               rfile=UnreadableBody(), _json=lambda status, body: status)
     assert Handler.do_POST(handler) == 400
+
+
+def test_upload_file_over_120mb_is_not_rejected_by_legacy_limit(monkeypatch, tmp_path):
+    import app
+
+    class OversizedBytes(bytes):
+        def __len__(self):
+            return 120 * 1024 * 1024 + 1
+
+    monkeypatch.setattr(app, 'OUTPUT', tmp_path)
+    monkeypatch.setattr(app, 'parse_erp_workbook', lambda path, sheet=None: [{'seller': ''}])
+    monkeypatch.setattr(app, 'run_audit', lambda *args, **kwargs: {
+        'presale_days': 6,
+        'summary': {},
+        'sku_groups': {},
+        'orders': {},
+    })
+    monkeypatch.setattr(app, 'export_result', lambda result, output: None)
+
+    run_id, payload = app.process_audit_upload({}, [
+        ('erp', 'orders.xlsx', OversizedBytes(b'fixture')),
+    ])
+    assert run_id
+    assert payload['summary'] == {}

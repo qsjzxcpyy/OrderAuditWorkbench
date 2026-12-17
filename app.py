@@ -22,7 +22,9 @@ from workbooks import WorkbookDataError, parse_erp_workbook, parse_inventory_wor
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / 'web'
 OUTPUT = ROOT / 'outputs'
-MAX_UPLOAD_BYTES = 120 * 1024 * 1024
+# Multipart uploads are parsed in memory, so retain a request-wide safety cap
+# while allowing a single ERP or inventory workbook to exceed the old 120 MB limit.
+MAX_REQUEST_BYTES = 2 * 1024 * 1024 * 1024
 RUNS: dict[str, dict[str, Any]] = {}
 
 STORE_ALIASES = {
@@ -95,9 +97,6 @@ def process_audit_upload(fields: dict[str, str], files: list[tuple[str, str, byt
     inventory_files = [item for item in files if item[0] == 'inventory']
     if len(erp_files) != 1:
         raise WorkbookDataError('请上传且仅上传 1 份 ERP 订单文件。')
-    if any(len(content) > MAX_UPLOAD_BYTES for _, _, content in files):
-        raise WorkbookDataError('上传文件不能超过 120 MB。')
-
     mapping = {}
     if fields.get('inventory_mapping'):
         try:
@@ -204,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('negative request length')
         except ValueError:
             return self._json(400, {'error': {'message': '无效的上传长度。'}})
-        if length > MAX_UPLOAD_BYTES * 6:
+        if length > MAX_REQUEST_BYTES:
             return self._json(413, {'error': {'message': '上传内容过大。'}})
         body = self.rfile.read(length)
         try:
